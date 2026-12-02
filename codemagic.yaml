@@ -1,0 +1,58 @@
+workflows:
+  ios-unsigned-ipa:
+    name: Build DropDrawer iOS Unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      vars:
+        CARGO_BUILD_JOBS: "4"
+    scripts:
+      - name: Install Rust and XcodeGen
+        script: |
+          set -euo pipefail
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          if [ -f "$HOME/.cargo/env" ]; then
+            source "$HOME/.cargo/env"
+          fi
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
+      - name: Build Apple P2P XCFramework
+        script: |
+          set -euo pipefail
+          if [ -f "$HOME/.cargo/env" ]; then
+            source "$HOME/.cargo/env"
+          fi
+          ./scripts/build_apple_p2p.sh
+      - name: Generate Xcode project
+        script: |
+          set -euo pipefail
+          (cd apple && xcodegen generate)
+      - name: Build unsigned iOS app
+        script: |
+          set -euo pipefail
+          xcodebuild \
+            -project apple/DropDrawer.xcodeproj \
+            -scheme DropDrawerIOS \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -configuration Release \
+            -derivedDataPath apple/build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Package unsigned IPA
+        script: |
+          set -euo pipefail
+          ROOT_DIR="$(pwd)"
+          rm -rf apple/build/ipa "$ROOT_DIR/dist"
+          mkdir -p apple/build/ipa/Payload "$ROOT_DIR/dist"
+          cp -R apple/build/Build/Products/Release-iphoneos/DropDrawer.app apple/build/ipa/Payload/
+          (cd apple/build/ipa && zip -r -y "$ROOT_DIR/dist/DropDrawer-iOS-unsigned.ipa" Payload)
+          ls -lh "$ROOT_DIR/dist/DropDrawer-iOS-unsigned.ipa"
+    artifacts:
+      - dist/*.ipa
